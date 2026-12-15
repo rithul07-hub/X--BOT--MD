@@ -1242,3 +1242,174 @@ Sparky(
     }
   },
 );
+
+
+// ============================================
+// CUSTOM MUSIC RECOGNITION — ACRCLOUD
+// Command: find
+// ============================================
+
+Sparky(
+    {
+        name: "find",
+        fromMe: isPublic,
+        category: "search",
+        desc: "Find music from audio/video",
+    },
+    async ({ m }) => {
+        const quoted = m.quoted;
+        const audio = quoted?.message?.audioMessage;
+        const video = quoted?.message?.videoMessage;
+
+        if (!audio && !video) {
+            return await m.reply(
+                "❌ Reply to an audio or video message."
+            );
+        }
+
+        const accessKey = (
+            process.env.ACRCLOUD_ACCESS_KEY || "dafeeb1a765c1e2fc0a9612ea867cef9"
+        ).trim();
+
+        const accessSecret = (
+            process.env.ACRCLOUD_ACCESS_SECRET || "gaG5ejZaNbMlbUG0gEkDfZUnrgyuClpbT85xLNof"
+        ).trim();
+
+        const host = (
+            process.env.ACRCLOUD_HOST ||
+            "identify-ap-southeast-1.acrcloud.com"
+        ).trim();
+
+        const endpoint = "/v1/identify";
+
+        if (!accessKey || !accessSecret) {
+            return await m.reply(
+                "Music recognition is not configured. Contact the bot owner."
+            );
+        }
+
+        try {
+            await m.react("🔍");
+
+            const { createHmac } = require("node:crypto");
+
+            const buffer = await quoted.download();
+
+            if (!Buffer.isBuffer(buffer) || !buffer.length) {
+                throw new Error("Empty media");
+            }
+
+            // Convert video to audio using the upstream helper.
+            const sample = video
+                ? await require("./pluginsCore").convertToMp3(buffer)
+                : buffer;
+
+            const timestamp = String(
+                Math.floor(Date.now() / 1000)
+            );
+
+            // Generate ACRCloud authentication signature.
+            const stringToSign = [
+                "POST",
+                endpoint,
+                accessKey,
+                "audio",
+                "1",
+                timestamp
+            ].join("\n");
+
+            const signature = createHmac(
+                "sha1",
+                accessSecret
+            )
+                .update(stringToSign, "utf8")
+                .digest("base64");
+
+            const form = new FormData();
+
+            const mime = video
+                ? "audio/mpeg"
+                : (audio.mimetype || "audio/ogg");
+
+            const ext =
+                mime.split(";")[0].split("/")[1] || "bin";
+
+            form.append(
+                "sample",
+                new Blob([sample], { type: mime }),
+                `sample.${ext === "mpeg" ? "mp3" : ext}`
+            );
+
+            form.append("sample_bytes", String(sample.length));
+            form.append("access_key", accessKey);
+            form.append("data_type", "audio");
+            form.append("signature_version", "1");
+            form.append("signature", signature);
+            form.append("timestamp", timestamp);
+
+            // Submit audio for recognition.
+            const res = await fetch(
+                `https://${host}${endpoint}`,
+                {
+                    method: "POST",
+                    body: form,
+                    signal: AbortSignal.timeout(30000),
+                }
+            );
+
+            if (!res.ok) {
+                throw new Error(`ACRCloud HTTP ${res.status}`);
+            }
+
+            const data = await res.json();
+            const music = data?.metadata?.music?.[0];
+
+            if (data?.status?.code !== 0 || !music) {
+                await m.react("❌");
+
+                return await m.reply(
+                    `❌ ${data?.status?.msg || "No matching song found."}`
+                );
+            }
+
+            const title = music.title || "Unknown";
+
+            const album =
+                music.album?.name || "Unknown";
+
+            const artists =
+                music.artists
+                    ?.map((a) => a.name)
+                    .join(", ") || "Unknown";
+
+            const date =
+                music.release_date || "Unknown";
+
+            await m.react("✅");
+
+            return await m.reply(
+`♪─── 𝗦𝗼𝗻𝗴 𝗙𝗼𝘂𝗻𝗱! ───♪
+
+▸ 𝗧𝗶𝘁𝗹𝗲   : ${title}
+▸ 𝗔𝗿𝘁𝗶𝘀𝘁  : ${artists}
+▸ 𝗔𝗹𝗯𝘂𝗺   : ${album}
+▸ 𝗥𝗲𝗹𝗲𝗮𝘀𝗲 : ${date}
+
+────────────────────`
+            );
+
+        } catch (err) {
+            console.error(
+                "Find command error:",
+                err?.message || err
+            );
+
+            await m.react("❌").catch(() => {});
+
+            return await m.reply(
+                "❌ Error detecting song. Try a shorter audio or video clip."
+            );
+        }
+    }
+);
+
