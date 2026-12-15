@@ -252,7 +252,7 @@ Sparky({
 // ==================== PRIVACY SETTINGS ====================
 
 Sparky({
-    name: "getprivacy",
+    name: "fetch",
     fromMe: true,
     category: "whatsapp",
     desc: "Fetches and displays current privacy settings"
@@ -372,4 +372,67 @@ Sparky({
     if (!available_privacy.includes(val)) return await m.reply(`Action must be one of: *${available_privacy.join('/')}*`);
     await client.updateGroupsAddPrivacy(val);
     await m.reply(`Group Add Privacy Updated to *${val}*`);
+});
+
+
+Sparky({
+    name: "fullpp",
+    fromMe: true,
+    category: "whatsapp",
+    desc: "Set full WhatsApp profile picture without cropping"
+}, async ({ m, client }) => {
+    try {
+        if (!m.quoted?.message?.imageMessage) {
+            return await m.reply(
+                "Reply to an image with .fullpp"
+            );
+        }
+
+        await m.react("⏳");
+
+        const sharp = require("sharp");
+
+        const buffer = await m.quoted.download();
+
+        if (!Buffer.isBuffer(buffer) || !buffer.length) {
+            throw new Error("Invalid image");
+        }
+
+        const image = await sharp(buffer)
+            .rotate()
+            .resize(640, 640, {
+                fit: "contain",
+                position: "centre",
+                background: "#000000"
+            })
+            .jpeg({ quality: 95 })
+            .toBuffer();
+
+        const userId = client.user?.id;
+
+        if (!userId) {
+            throw new Error("Bot account JID unavailable");
+        }
+
+        const myJid =
+            userId.split("@")[0].split(":")[0] +
+            "@s.whatsapp.net";
+
+        await client.updateProfilePicture(myJid, image);
+
+        await m.react("✅");
+
+        return await m.reply(
+            "➤ Full profile picture updated successfully!"
+        );
+
+    } catch (err) {
+        console.error("FullPP error:", err.message);
+
+        await m.react("❌").catch(() => {});
+
+        return await m.reply(
+            "Failed to update profile picture: " + err.message
+        );
+    }
 });
