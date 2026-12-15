@@ -9,23 +9,52 @@ Sparky(
     },
     async ({ client, m, args }) => {
         try {
-            args = args || "";
-            if (typeof args !== "string") args = String(args);
-            if (args.startsWith(">")) {
-                try {
-                    const code = args.slice(1).trim();
-                    let evaled = await eval(`(async () => { ${code} })()`);
-                    if (typeof evaled !== "string") evaled = util.inspect(evaled);
-                    await m.reply(`\`\`\`${evaled}\`\`\``);
-                } catch (err) {
-                    await m.reply(`${util.format(err)}`);
+            // Restrict execution to the bot account.
+            if ((m.key?.fromMe ?? m.fromMe) !== true) return;
+
+            const body = [
+                args,
+                m.body,
+                m.text,
+                m.message?.conversation,
+                m.message?.extendedTextMessage?.text
+            ].find(
+                text =>
+                    typeof text === "string" &&
+                    /^[>$]/.test(text.trimStart())
+            );
+
+            if (!body) return;
+
+            const code = body.trimStart().slice(1).trim();
+
+            if (!code) return;
+
+            try {
+                let evaled = await eval(
+                    `(async () => { ${code} })()`
+                );
+
+                if (typeof evaled !== "string") {
+                    evaled = util.inspect(evaled, {
+                        depth: 4,
+                        colors: false,
+                        maxArrayLength: 100
+                    });
                 }
+
+                await m.reply(`\`\`\`${evaled}\`\`\``);
+
+            } catch (err) {
+                await m.reply(`\`\`\`${util.format(err)}\`\`\``);
             }
+
         } catch (e) {
             console.error("Eval plugin error:", e);
         }
     }
 );
+
 
 
 Sparky(
