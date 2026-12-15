@@ -86,6 +86,7 @@ Sparky(
 Sparky(
   {
     name: "vv",
+    alias: ["👀👀"],
     fromMe: true,
     category: "converters",
     desc: "Resends the view Once message",
@@ -533,25 +534,26 @@ Sparky(
     name: "trim",
     fromMe: isPublic,
     category: "converters",
-    desc: "Trim audio or video by duration",
+    desc: "Trim audio or video by duration (start,end or start;end)",
   },
   async ({ m, args }) => {
     const { target, isAudio, isVideo } = detectMediaKind(m);
     if (!isAudio && !isVideo) {
       return await m.reply("Reply to an audio or video!\nExample: .trim 1.0,3.0");
     }
-    if (!args || !args.includes(",")) {
-      return await m.reply("Provide start and end seconds separated by comma.\nExample: .trim 1.0,5.0");
+    const parts = String(args || "").trim().split(/[;,]/).map((s) => s.trim());
+    if (parts.length !== 2 || parts.some((s) => !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(s))) {
+      return await m.reply("Provide start and end seconds. Example: .trim 0,30 or .trim 0;30");
     }
-    const [start, end] = args.split(",").map((s) => s.trim());
-    if (isNaN(parseFloat(start)) || isNaN(parseFloat(end))) {
-      return await m.reply("Start and end must be valid numbers.\nExample: .trim 1.0,5.0");
+    const [start, end] = parts.map(Number);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+      return await m.reply("End must be greater than start, and start cannot be negative.");
     }
     try {
       await m.react("⏳");
       const ext = isVideo ? "mp4" : "mp3";
       const mediaBuffer = await downloadTargetMedia(m, target);
-      const trimmed = await trimMedia(mediaBuffer, start, end, ext);
+      const trimmed = await trimMedia(mediaBuffer, String(start), String(end), ext);
       await m.sendMsg(m.jid, trimmed, { quoted: m, ...(isVideo ? {} : { mimetype: "audio/mpeg" }) }, isVideo ? "video" : "audio");
       return await m.react("✅");
     } catch (e) {
@@ -604,3 +606,297 @@ for (const effect of AUDIO_EFFECT_COMMANDS) {
     }
   );
 }
+// ============================================================
+// FORK CONTRIBUTIONS — document conversion, OCR, audio queue, UPI
+// Optional dependencies are loaded only by the commands that use them.
+// ============================================================
+
+function quotedMediaNode(m) {
+  const message = m.quoted?.message;
+  if (!message) return null;
+  for (const type of ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage"]) {
+    if (message[type]) return { type, node: message[type] };
+  }
+  return null;
+}
+
+const MEDIA_DEFAULT_MIME = {
+  imageMessage: "image/jpeg",
+  videoMessage: "video/mp4",
+  audioMessage: "audio/ogg",
+  stickerMessage: "image/webp",
+  documentMessage: "application/octet-stream",
+};
+const MIME_EXTENSIONS = {
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "video/mp4": "mp4", "audio/mpeg": "mp3", "audio/mp4": "m4a",
+  "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf",
+  "application/zip": "zip", "application/octet-stream": "bin",
+};
+
+Sparky({
+  name: "doc", fromMe: isPublic, category: "converters",
+  desc: "Convert replied media to a document",
+}, async ({ m, client, args }) => {
+  const media = quotedMediaNode(m);
+  if (!media) return await m.reply("Reply to an image, video, audio, sticker or document.");
+  try {
+    await m.react("☠️");
+    const buffer = await m.quoted.download();
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error("Empty media");
+    const mimetype = media.node.mimetype || MEDIA_DEFAULT_MIME[media.type];
+    const mime = mimetype.split(";")[0].trim().toLowerCase();
+    const ext = MIME_EXTENSIONS[mime] || "bin";
+    let filename = String(args || media.node.fileName || "xbotmd").trim()
+      .replace(/[\\/\u0000-\u001f\u007f]/g, "_") || "xbotmd";
+    if (!/\.[a-z0-9]{1,12}$/i.test(filename)) filename += `.${ext}`;
+    await client.sendMessage(m.jid, { document: buffer, mimetype, fileName: filename }, { quoted: m });
+    return await m.react("🍻");
+  } catch (err) {
+    console.error("Document conversion error:", err);
+    await m.react("❌").catch(() => {});
+    return await m.reply("Failed to convert media to document.");
+  }
+});
+
+Sparky({
+  name: "returnog", fromMe: isPublic, category: "converters",
+  desc: "Return document back to original media",
+}, async ({ m, client }) => {
+  const doc = m.quoted?.message?.documentMessage;
+  if (!doc) return await m.reply("Reply to a document message.");
+  try {
+    await m.react("☠️");
+    const buffer = await m.quoted.download();
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error("Empty document");
+    const mime = String(doc.mimetype || "application/octet-stream").split(";")[0].trim().toLowerCase();
+    let type = "document";
+    if (mime.startsWith("image/")) type = "image";
+    else if (mime.startsWith("video/")) type = "video";
+    else if (mime.startsWith("audio/")) type = "audio";
+    if (type === "document") {
+      await client.sendMessage(m.jid, { document: buffer, mimetype: mime, fileName: doc.fileName || "xbotmd" }, { quoted: m });
+    } else {
+      await m.sendMsg(m.jid, buffer, { mimetype: mime, quoted: m }, type);
+    }
+    return await m.react("🍻");
+  } catch (err) {
+    console.error("Restore media error:", err);
+    await m.react("❌").catch(() => {});
+    return await m.reply("Error restoring media.");
+  }
+});
+
+function formatOcrText(input) {
+  return String(input || "").replace(/\r/g, "").replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n").replace(/([a-z])\n([a-z])/g, "$1 $2")
+    .replace(/[ \t]+([.,!?])/g, "$1").split("\n").map((line) => {
+      const l = line.trim();
+      return l && l.length < 40 && /^[A-Z0-9\s]+$/.test(l) ? `\n🔹 ${l}\n` : l;
+    }).join("\n").trim();
+}
+
+Sparky({
+  name: "returntext", fromMe: isPublic, category: "ai",
+  desc: "Extract formatted text from images (OCR.space with local fallback)",
+}, async ({ m, client }) => {
+  const media = quotedMediaNode(m);
+  if (media?.type !== "imageMessage") return await m.reply("Reply to an image.");
+  try {
+    await m.react("☠️");
+    const buffer = await m.quoted.download();
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error("Empty image");
+    let text = "";
+    // Use external OCR only if explicitly configured by the bot operator.
+    // Otherwise, keep the image local via Tesseract.
+    if (process.env.OCR_SPACE_API_KEY) {
+      try {
+        const mime = media.node.mimetype || "image/jpeg";
+        const body = new URLSearchParams({
+          base64Image: `data:${mime};base64,${buffer.toString("base64")}`,
+          language: "eng", isOverlayRequired: "false",
+        });
+        const res = await fetch("https://api.ocr.space/parse/image", {
+          method: "POST", headers: { apikey: process.env.OCR_SPACE_API_KEY },
+          body, signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) throw new Error(`OCR HTTP ${res.status}`);
+        const data = await res.json();
+        text = (data.ParsedResults || []).map((r) => r.ParsedText || "").join("\n");
+      } catch (err) { console.warn("OCR.space failed; using local OCR:", err.message); }
+    }
+    if (!text.trim()) {
+      const Tesseract = require("tesseract.js");
+      const { data } = await Tesseract.recognize(buffer, "eng");
+      text = data.text || "";
+    }
+    const cleanText = formatOcrText(text);
+    if (!cleanText) {
+      await m.react("❌");
+      return await m.reply("No text found.");
+    }
+    if (cleanText.length > 4000) {
+      await client.sendMessage(m.jid, {
+        document: Buffer.from(cleanText, "utf8"), mimetype: "text/plain", fileName: "ocr.txt",
+      }, { quoted: m });
+    } else {
+      await m.reply(`➤ RESULT:\n\n${cleanText}`);
+    }
+    return await m.react("🍻");
+  } catch (err) {
+    console.error("OCR error:", err);
+    await m.react("❌").catch(() => {});
+    return await m.reply(err.code === "MODULE_NOT_FOUND" ? "OCR dependency missing. Install tesseract.js." : "Error extracting text.");
+  }
+});
+
+// In-memory audio queues, isolated per chat. No database dependency.
+const audioQueue = new Map();
+const mergingChats = new Set();
+const MAX_QUEUE_TRACKS = 10;
+const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
+
+Sparky({
+  name: "addmp3", fromMe: true, category: "converters",
+  desc: "Add audio to merge queue",
+}, async ({ m }) => {
+  const { target, isAudio } = detectMediaKind(m);
+  if (!isAudio) return await m.reply("Reply to an audio.");
+  if (mergingChats.has(m.jid)) return await m.reply("A merge is already running in this chat.");
+  try {
+    await m.react("☠️");
+    const buffer = await downloadTargetMedia(m, target);
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error("Empty audio");
+    if (mergingChats.has(m.jid)) return await m.reply("A merge is already running in this chat.");
+    const queue = audioQueue.get(m.jid) || [];
+    if (queue.length >= MAX_QUEUE_TRACKS || queue.reduce((n, b) => n + b.length, 0) + buffer.length > MAX_QUEUE_BYTES) {
+      await m.react("❌");
+      return await m.reply("Queue limit reached (10 tracks or 32 MB per chat).");
+    }
+    queue.push(buffer);
+    audioQueue.set(m.jid, queue);
+    await m.react("🍻");
+    return await m.reply(`➤ Added to queue (${queue.length})`);
+  } catch (err) {
+    console.error("Audio queue error:", err);
+    await m.react("❌").catch(() => {});
+    return await m.reply("Failed to add audio.");
+  }
+});
+
+Sparky({
+  name: "showmp3", fromMe: true, category: "converters", desc: "Show audio queue",
+}, async ({ m }) => {
+  const queue = audioQueue.get(m.jid) || [];
+  if (!queue.length) return await m.reply("➤ Queue empty");
+  return await m.reply("╭━━━〔 audio queue 〕━━>\n┃\n" + queue.map((_, i) => `┃• track ${i + 1}`).join("\n") + "\n╰━━━━━━━━━━━━━>");
+});
+
+function getMergeFfmpeg() {
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  try {
+    const bundled = require("ffmpeg-static");
+    if (typeof bundled === "string" && bundled) return bundled;
+  } catch (_) { /* use system ffmpeg */ }
+  return "ffmpeg";
+}
+
+async function mergeQueuedAudio(queue) {
+  const fs = require("node:fs/promises");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { execFile } = require("node:child_process");
+  const run = require("node:util").promisify(execFile);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "xbot-audio-"));
+  try {
+    const inputs = [];
+    for (let i = 0; i < queue.length; i++) {
+      const filename = path.join(directory, `track-${i}.input`);
+      await fs.writeFile(filename, queue[i]);
+      inputs.push("-i", filename);
+    }
+    const normalized = queue.map((_, i) => `[${i}:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`).join(";");
+    const concat = queue.map((_, i) => `[a${i}]`).join("") + `concat=n=${queue.length}:v=0:a=1[out]`;
+    const output = path.join(directory, "merged.mp3");
+    await run(getMergeFfmpeg(), ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", ...inputs,
+      "-filter_complex", `${normalized};${concat}`, "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k", output],
+      { timeout: 180000, maxBuffer: 1024 * 1024 });
+    return await fs.readFile(output);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+Sparky({
+  name: "mergemp3", fromMe: true, category: "converters", desc: "Merge all queued audios",
+}, async ({ m }) => {
+  const queue = audioQueue.get(m.jid);
+  if (!queue || queue.length < 2) return await m.reply("Need at least 2 audios.");
+  if (mergingChats.has(m.jid)) return await m.reply("A merge is already running in this chat.");
+  mergingChats.add(m.jid);
+  try {
+    await m.react("☠️");
+    const merged = await mergeQueuedAudio(queue);
+    await m.sendMsg(m.jid, merged, { mimetype: "audio/mpeg", quoted: m }, "audio");
+    audioQueue.delete(m.jid);
+    return await m.react("🍻");
+  } catch (err) {
+    console.error("Merge audio error:", err);
+    await m.react("❌").catch(() => {});
+    return await m.reply(err.code === "ENOENT" ? "FFmpeg not found. Install FFmpeg or set FFMPEG_PATH." : "Merge failed. Your queue has been retained.");
+  } finally {
+    mergingChats.delete(m.jid);
+  }
+});
+
+Sparky({
+  name: "clearmp3", fromMe: true, category: "converters", desc: "Clear audio queue",
+}, async ({ m }) => {
+  if (mergingChats.has(m.jid)) return await m.reply("A merge is already running in this chat.");
+  audioQueue.delete(m.jid);
+  return await m.reply("➤ Queue cleared");
+});
+
+function parseUpiAmount(value) {
+  const raw = String(value || "").trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return null;
+  const amount = Number(raw);
+  return Number.isFinite(amount) && amount > 0 && Number.isSafeInteger(Math.round(amount * 100)) ? amount.toFixed(2) : null;
+}
+function validUpiId(value) {
+  return /^[a-z0-9._-]+@[a-z0-9][a-z0-9.-]*$/i.test(value);
+}
+function buildUpiLink(amount, upiId, payeeName) {
+  return `upi://pay?pa=${encodeURIComponent(upiId)}${payeeName ? `&pn=${encodeURIComponent(payeeName)}` : ""}&am=${amount}&cu=INR`;
+}
+
+Sparky({
+  name: "returnqr", fromMe: isPublic, category: "converters", desc: "Generate a UPI payment QR",
+}, async ({ m, client, args }) => {
+  const amount = parseUpiAmount(args);
+  if (!amount) return await m.reply("Enter a valid positive amount. Example: returnqr 250");
+  const upiId = String(process.env.UPI_ID || "thejus0644p-1@oksbi").trim();
+  const payeeName = String(process.env.UPI_PAYEE_NAME || "Thejus").trim();
+  if (!validUpiId(upiId)) return await m.reply("Invalid configured UPI ID.");
+  try {
+    const QRCode = require("qrcode");
+    const qr = await QRCode.toBuffer(buildUpiLink(amount, upiId, payeeName), { type: "png", width: 512, margin: 4, errorCorrectionLevel: "M" });
+    return await client.sendMessage(m.jid, { image: qr, caption: `💳 Scan to pay ₹${amount}\nPayee: ${payeeName}\nUPI ID: ${upiId}` }, { quoted: m });
+  } catch (err) {
+    console.error("UPI QR error:", err);
+    return await m.reply(err.code === "MODULE_NOT_FOUND" ? "QR dependency missing. Install qrcode." : "Failed to generate payment QR.");
+  }
+});
+
+Sparky({
+  name: "sendinr", fromMe: isPublic, category: "converters", desc: "Generate UPI payment intent link",
+}, async ({ m, args }) => {
+  const parts = String(args || "").split(",").map((x) => x.trim());
+  if (parts.length !== 2) return await m.reply("Usage: sendinr amount,upiid\nExample: sendinr 250,test@okaxis");
+  const amount = parseUpiAmount(parts[0]);
+  const upiId = parts[1];
+  if (!amount) return await m.reply("Enter a valid positive amount.");
+  if (!validUpiId(upiId)) return await m.reply("Please provide a valid UPI ID.");
+  const intent = buildUpiLink(amount, upiId);
+  return await m.reply(`💳 *UPI Payment Request*\n\n💰 Amount: ₹${amount}\n🏦 UPI ID: ${upiId}\n\nVerify the recipient in your UPI app before paying:\n\n${intent}`);
+});
