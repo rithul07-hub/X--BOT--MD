@@ -5,7 +5,7 @@ const {
 // ==================== CHAT ACTIONS ====================
 
 Sparky({
-    name: "clear",
+    name: "cls",
     fromMe: true,
     category: "whatsapp",
     desc: "Clears all messages in the current chat"
