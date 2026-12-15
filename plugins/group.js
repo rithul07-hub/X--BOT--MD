@@ -6,7 +6,7 @@ const lang = getString('group');
 
 
 Sparky({
-	name: 'tag',
+	name: 'return',
 	fromMe: isPublic,
 	desc: lang.TAG_DESC,
 	category: 'group',
@@ -40,7 +40,7 @@ Sparky({
 
 
 Sparky({
-	name: "tagall",
+	name: "👻",
 	fromMe: isPublic,
 	desc: lang.TAGALL_DESC,
 	category: "group",
@@ -520,3 +520,136 @@ Sparky({
 	return await m.reply(lang.GPP_FAILED);
 	}
 });
+
+Sparky({
+		name: 'ginfo',
+		fromMe: true, 
+		desc: 'Get detailed group information including members, admins, and owner',
+		category: 'group',
+	}, async ({ client, m }) => {
+		if (!m.isGroup) return await m.reply(lang.NOT_GROUP || 'This command can only be used in groups!');
+
+		try {
+			const groupMetadata = await client.groupMetadata(m.jid);
+			const participants = groupMetadata.participants;
+			const groupAdmins = participants.filter(p => p.admin);
+			const listAdmin = groupAdmins
+				.map((v, i) => `${i + 1}. @${v.id.split('@')[0]}`)
+				.join('\n');
+			const owner = groupMetadata.owner || groupAdmins.find(p => p.admin === 'superadmin')?.id || m.jid.split('-')[0] + '@s.whatsapp.net';
+			let pp;
+			try {
+				pp = await client.profilePictureUrl(m.jid, 'image');
+			} catch {
+				pp = 'https://i.imgur.com/2wzGhpF.jpeg'; 
+			}
+	const text = `
+	╭━━━〔 group info 〕━━>
+	┃╭──────────────◉
+	┃┃ id : ${groupMetadata.id}
+	┃┃ name : ${groupMetadata.subject}
+	┃┃ members : ${participants.length}
+	┃┃ owner : @${owner.split('@')[0]}
+	┃╰──────────────◉
+	┃
+	┃╭──────── admins ────────◉
+	${listAdmin 
+		? listAdmin.split('\n').map(a => `┃┃ ${a}`).join('\n')
+		: '┃┃ none'}
+	┃╰──────────────◉
+	┃
+	┃╭────── description ─────◉
+	┃┃ ${groupMetadata.desc?.toString() || 'no description'}
+	┃╰──────────────◉
+	╰━━━━━━━━━━━━━━━>
+	`.trim();
+			await client.sendMessage(m.jid, {
+				image: { url: pp },
+				caption: text,
+				mentions: [...groupAdmins.map(v => v.id), owner]
+			});
+
+		} catch (error) {
+			console.error('Error in groupinfo command:', error);
+			await m.reply(lang.ERROR_METADATA || 'Failed to get group info!');
+		}
+	});
+
+	const fs = require("fs");
+	const path = require("path");
+	const MSG_FILE = path.join(__dirname, "msgDB.json");
+
+	function loadDB() {
+		if (!fs.existsSync(MSG_FILE)) return {};
+		return JSON.parse(fs.readFileSync(MSG_FILE));
+	}
+
+	function saveDB(data) {
+		fs.writeFileSync(MSG_FILE, JSON.stringify(data, null, 2));
+	}
+
+	function addMsg(jid, user) {
+		const db = loadDB();
+
+		if (!db[jid]) db[jid] = {};
+		if (!db[jid][user]) {
+			db[jid][user] = { total: 0, time: 0 };
+		}
+
+		db[jid][user].total += 1;
+		db[jid][user].time = Date.now();
+
+		saveDB(db);
+	}
+
+	Sparky({
+		name: "msgs",
+		fromMe: true,
+		desc: "Show user message stats",
+		category: "group",
+	}, async ({ m }) => {
+
+		if (!m.isGroup) return m.reply("❌ Group only");
+
+		const db = loadDB();
+		const groupData = db[m.jid] || {};
+
+		if (!Object.keys(groupData).length) {
+			return m.reply("⚠️ No data yet");
+		}
+
+	let msg = `
+	╭━━━〔 message stats 〕━━>
+	┃╭──────────────◉
+	`.trim() + "\n";
+
+	const now = Date.now();
+	let i = 1;
+
+	for (const user in groupData) {
+		const data = groupData[user];
+
+		const last = data.time
+			? Math.floor((now - data.time) / 1000) + "s ago"
+			: "never";
+
+		const number = user.split("@")[0].replace(/[^0-9]/g, '');
+
+		msg += `┃┃ ${i++}. @${number}\n`;
+		msg += `┃┃ ├ msgs : ${data.total}\n`;
+		msg += `┃┃ └ last : ${last}\n`;
+		msg += `┃\n`;
+
+
+	msg += `┃╰──────────────◉
+	╰━━━━━━━━━━━━━━━>`;
+	}
+
+		return m.sendMsg(m.jid, msg, {
+			mentions: Object.keys(groupData)
+		});
+	});
+
+
+
+
