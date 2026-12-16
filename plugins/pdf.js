@@ -13,14 +13,14 @@ const MAX_TEXT = 30000;
 const category = "pdf converters";
 
 const PDF_THEMES = {
-  1: { name: "OBSIDIAN LUXURY", bg: "#0B0B0D", text: "#F5F1E8", secondary: "#A9A39A", accent: "#C9A86A", border: "#4A4030" },
-  2: { name: "ROYAL GOLD", bg: "#11100D", text: "#F4E8C1", secondary: "#B8A985", accent: "#D4AF37", border: "#725C20" },
-  3: { name: "MIDNIGHT GLASS", bg: "#080D16", text: "#EAF2FF", secondary: "#91A4BD", accent: "#6EA8FF", border: "#263A5A" },
-  4: { name: "AURORA", bg: "#10091A", text: "#F4EFFF", secondary: "#B7A8D1", accent: "#A56CFF", border: "#4D3270" },
-  5: { name: "MINIMAL ELITE", bg: "#F7F5F0", text: "#171717", secondary: "#666666", accent: "#111111", border: "#D8D4CC" },
-  6: { name: "CRIMSON NOIR", bg: "#0D0809", text: "#F5EAEA", secondary: "#B9A1A1", accent: "#B51F32", border: "#562029" },
-  7: { name: "CYBER LUXE", bg: "#05080A", text: "#E8FBFF", secondary: "#83A9B2", accent: "#00D9FF", border: "#174D59" },
-  8: { name: "IVORY EDITORIAL", bg: "#F4F0E8", text: "#171717", secondary: "#716D65", accent: "#292929", border: "#C9C1B4" },
+  1: { name: "OBSIDIAN LUXURY", style: "obsidian", bg: "#090A0C", shade: "#202125", text: "#F4EFE5", accent: "#C9A66B", border: "#655338", font: "Times-Roman", fontSize: 14, lineGap: 6, margin: 66 },
+  2: { name: "ROYAL GOLD", style: "royal", bg: "#17130E", shade: "#302519", text: "#FFF2D3", accent: "#D6B66D", border: "#81663C", font: "Times-Roman", fontSize: 14, lineGap: 6, margin: 70 },
+  3: { name: "PLATINUM CRYSTAL", style: "platinum", bg: "#F9FAFC", shade: "#D4DDE8", text: "#202A38", accent: "#A1B3C8", border: "#B8C5D4", font: "Times-Roman", fontSize: 14, lineGap: 7, margin: 70, top: 108, bottom: 108 },
+  4: { name: "AURORA", style: "aurora", bg: "#110D20", shade: "#261A3E", text: "#F4EFFF", accent: "#B8A0FF", border: "#68548C", font: "Helvetica", fontSize: 13, lineGap: 6, margin: 64 },
+  5: { name: "MINIMAL ELITE", style: "minimal", bg: "#FBFAF7", shade: "#EFEDE7", text: "#252525", accent: "#282B2D", border: "#D0CCC3", font: "Helvetica", fontSize: 13, lineGap: 7, margin: 64 },
+  6: { name: "CRIMSON NOIR", style: "crimson", bg: "#11090D", shade: "#32151F", text: "#F9EDEF", accent: "#C45B6D", border: "#63303D", font: "Times-Roman", fontSize: 14, lineGap: 6, margin: 66 },
+  7: { name: "ONYX 3D LUXE", style: "onyx3d", bg: "#08090C", shade: "#22242B", text: "#F6ECD9", accent: "#D6AF70", border: "#80643D", font: "Times-Roman", fontSize: 14, lineGap: 7, margin: 70, top: 108, bottom: 108 },
+  8: { name: "IVORY EDITORIAL", style: "editorial", bg: "#F7F2E7", shade: "#EDE4D4", text: "#302A25", accent: "#96754D", border: "#CBBBA3", font: "Times-Roman", fontSize: 14, lineGap: 7, margin: 68 },
 };
 
 const themeMenu = () => `╭━━━〔 ✦ 𝙋𝘿𝙁 𝙎𝙏𝙐𝘿𝙄𝙊 ✦ 〕━━━╮\n┃ Choose your visual theme\n┃\n${Object.entries(PDF_THEMES).map(([id, t]) => `┃ ${id}. ${t.name}`).join("\n")}\n┃\n┃ Reply to this message with 1–8\n┃ or cancel to abort.\n╰━━━━━━━━━━━━━━━━━━━━━━━━`;
@@ -107,48 +107,289 @@ function command(name, desc, fn, alias) {
   });
 }
 
+// Pure vector artwork. No injected headings, labels, page numbers or watermarks.
+// All decoration is outside the content rectangle or behind it at low contrast.
+function paintTheme(doc, theme) {
+  const { width: w, height: h } = doc.page;
+  const { bg, shade, accent, border } = theme;
+  const gradient = (x1, y1, x2, y2, a, b) =>
+    doc.linearGradient(x1, y1, x2, y2).stop(0, a).stop(1, b);
+  const rect = (x, y, width, height, color, opacity = 1) => {
+    doc.save().fillOpacity(opacity).rect(x, y, width, height).fill(color).restore();
+  };
+  const line = (points, color, weight = 0.7, opacity = 1) => {
+    doc.save().strokeOpacity(opacity).lineWidth(weight).moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) doc.lineTo(x, y);
+    doc.stroke(color).restore();
+  };
+  const frame = (inset, color, weight = 0.6, opacity = 1) => {
+    doc.save().strokeOpacity(opacity).lineWidth(weight).rect(inset, inset, w - 2 * inset, h - 2 * inset).stroke(color).restore();
+  };
+  const poly = (points, color, opacity = 1) => {
+    doc.save().fillOpacity(opacity).moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) doc.lineTo(x, y);
+    doc.closePath().fill(color).restore();
+  };
+  const diamond = (x, y, r, color) => poly([[x, y-r], [x+r,y], [x,y+r], [x-r,y]], color);
+  const corners = (inset, length, color, weight = 1) => {
+    for (const [x,y,sx,sy] of [[inset,inset,1,1],[w-inset,inset,-1,1],[inset,h-inset,1,-1],[w-inset,h-inset,-1,-1]]) {
+      line([[x,y+sy*length],[x,y],[x+sx*length,y]],color,weight);
+    }
+  };
+  doc.save();
+  doc.rect(0, 0, w, h).clip();
+  rect(0, 0, w, h, gradient(0, 0, w, h, shade, bg));
+  switch (theme.style) {
+    case "obsidian": {
+      // Brushed champagne metal, bevelled corners, sparse architectural lines.
+      const metal = gradient(0, 0, w, 0, "#68502D", "#E7CD97");
+      rect(0, 0, w, 7, metal);
+      rect(0, h-7, w, 7, metal);
+      frame(25, border, 0.5); frame(30, accent, 0.35, 0.6);
+      corners(25, 29, accent, 1.5);
+      for (let i=0;i<5;i++) {
+        line([[0,18+i*7],[18+i*7,0]],accent,0.55,0.5);
+        line([[w-18-i*7,h],[w,h-18-i*7]],accent,0.55,0.5);
+      }
+      diamond(w/2, 27, 4, accent); diamond(w/2,h-27,4,accent);
+      break;
+    }
+    case "royal": {
+      // Fine Art Deco double frame and fan-shaped corner ornaments.
+      frame(17,border,0.6); frame(23,accent,1.1); frame(32,border,0.65);
+      for (const [x,y,sx,sy] of [[23,23,1,1],[w-23,23,-1,1],[23,h-23,1,-1],[w-23,h-23,-1,-1]]) {
+        for(let i=0;i<5;i++) line([[x,y+sy*(10+i*6)],[x+sx*(10+i*6),y]],accent,0.6,0.72);
+        diamond(x+sx*12,y+sy*12,3.5,accent);
+      }
+      for (const y of [26,h-26]) {
+        line([[w/2-50,y],[w/2-13,y]],accent,0.65);
+        line([[w/2+13,y],[w/2+50,y]],accent,0.65);
+        diamond(w/2,y,5,accent);
+        diamond(w/2-10,y,2,accent); diamond(w/2+10,y,2,accent);
+      }
+      break;
+    }
+    case "platinum": {
+      // Brushed platinum, sculpted crystal and porcelain. All objects stay
+      // in the decorative bands; the body remains neutral and high contrast.
+      const silver = (x1, y1, x2, y2) => doc.linearGradient(x1,y1,x2,y2)
+        .stop(0,"#728197").stop(0.22,"#D4DEE9").stop(0.43,"#FFFFFF")
+        .stop(0.62,"#A5B5C8").stop(0.83,"#EAF1F7").stop(1,"#8393A8");
+      rect(0,0,w,h,gradient(0,0,w,h,"#CAD5E2","#F9FAFC"));
+      // Layered, gently bevelled white stationery.
+      doc.save().fillOpacity(0.12).roundedRect(22,20,w-40,h-40,17).fill("#526781").restore();
+      doc.roundedRect(18,16,w-36,h-36,16).fill("#F8FAFC");
+      doc.roundedRect(18,16,w-36,h-36,16).lineWidth(1).stroke("#FFFFFF");
+      doc.roundedRect(23,21,w-46,h-46,12).lineWidth(0.55).stroke(border);
+      // Low-contrast metallic edge channels.
+      rect(31,104,1,h-208,"#C5D0DD");
+      rect(w-32,104,1,h-208,"#C5D0DD");
+      rect(34,106,0.5,h-212,"#FFFFFF");
+      rect(w-35,106,0.5,h-212,"#FFFFFF");
+      poly([[24,24],[w-24,24],[w-24,49],[24,80]],"#DCE5EF",0.72);
+      poly([[24,h-24],[w-24,h-24],[w-24,h-80],[24,h-49]],"#DCE5EF",0.72);
+      // An inset body panel is intentionally unornamented.
+      rect(51,101,w-102,h-202,"#F9FAFC");
+      line([[70,97],[w-70,97]],border,0.55);
+      line([[70,h-97],[w-70,h-97]],border,0.55);
+      rect(72,94,78,2,silver(72,94,150,96));
+      rect(w-150,h-96,78,2,silver(w-150,h-96,w-72,h-94));
+
+      // Faceted crystal sculpture; gradients are created in page coordinates.
+      const crystal = (cx,cy,r) => {
+        for (let i=8;i>=1;i--) {
+          doc.save().fillOpacity(0.018).ellipse(cx+5,cy+r*0.83,r*0.9+i,r*0.12+i*0.55).fill("#52647B").restore();
+        }
+        const a=[cx-r*0.48,cy-r], b=[cx+r*0.48,cy-r],
+              c=[cx+r,cy-r*0.34], d=[cx+r*0.72,cy+r*0.35],
+              e=[cx,cy+r], f=[cx-r*0.72,cy+r*0.35],
+              g=[cx-r,cy-r*0.34], p=[cx-r*0.15,cy-r*0.16],
+              q=[cx+r*0.48,cy-r*0.17];
+        poly([a,b,q,p],gradient(cx-r,cy-r,cx+r,cy,"#FFFFFF","#9DB0C7"));
+        poly([a,p,g],"#F7FBFF");
+        poly([b,c,q],"#E7EFF8");
+        poly([g,p,f],gradient(cx-r,cy-r*0.4,cx,cy+r*0.5,"#B1C3D7","#F4F9FF"));
+        poly([p,q,e],gradient(cx-r*0.2,cy-r*0.2,cx+r*0.2,cy+r,"#FDFEFF","#899EB7"));
+        poly([q,c,d],gradient(cx,cy-r*0.3,cx+r,cy+r*0.5,"#D6E4F1","#798EA8"));
+        poly([q,d,e],"#A8BBD0");
+        poly([p,e,f],"#D6E4F1");
+        line([a,b,c,d,e,f,g,a],"#91A6BE",0.55,0.9);
+        line([g,p,q,c],"#FFFFFF",0.8,0.95);
+        line([a,p,e],"#FFFFFF",0.6,0.8);
+        line([b,q,e],"#7189A4",0.45,0.6);
+        poly([[cx-r*0.53,cy-r*0.7],[cx-r*0.31,cy-r*0.45],[cx-r*0.78,cy-r*0.34]],"#FFFFFF",0.85);
+      };
+      const display = (cx,cy,mirror) => {
+        // A small reflective plinth beneath the jewel arrangement.
+        doc.save().fillOpacity(0.12).ellipse(cx+4,cy+33,70,9).fill("#61748D").restore();
+        doc.ellipse(cx,cy+29,66,8).fill(silver(cx-66,cy+23,cx+66,cy+34));
+        doc.ellipse(cx,cy+26,66,6).fill("#F4F8FC");
+        doc.ellipse(cx,cy+26,66,6).lineWidth(0.5).stroke("#B1C0D1");
+        crystal(cx-mirror*35,cy+4,19);
+        crystal(cx+mirror*39,cy+5,17);
+        crystal(cx,cy-3,31);
+        diamond(cx+mirror*78,cy-14,3,"#FFFFFF");
+      };
+      display(w-131,53,1);
+      display(131,h-57,-1);
+      // A clean silver filament balances each asymmetrical sculpture.
+      rect(48,38,w*0.39,2,silver(48,38,w*0.39+48,40));
+      rect(w*0.61-48,h-40,w*0.39,2,silver(w*0.61-48,h-40,w-48,h-38));
+      break;
+    }
+    case "aurora": {
+      // Layered translucent ribbons, framed away from content.
+      const ribbon = (bottom, offset, color, opacity) => {
+        const y = bottom ? h : 0, sign = bottom ? -1 : 1;
+        doc.save().fillOpacity(opacity).moveTo(0,y)
+          .bezierCurveTo(w*0.22,y+sign*(58+offset),w*0.7,y-sign*offset,w,y+sign*(48+offset))
+          .lineTo(w,y).closePath().fill(color).restore();
+      };
+      ribbon(false,6,"#7955D2",0.36); ribbon(false,0,"#59BDB4",0.19);
+      ribbon(true,8,"#995FE1",0.28); ribbon(true,0,"#6A91DD",0.22);
+      frame(27,border,0.5,0.75); corners(27,22,accent,0.9);
+      break;
+    }
+    case "minimal": {
+      // Warm paper with restrained Swiss-style geometry.
+      rect(0,0,w,h,bg);
+      rect(0,0,12,h,shade); rect(12,0,1,h,border);
+      rect(38,39,35,4,accent); rect(78,39,16,4,border);
+      line([[38,51],[w-38,51]],border,0.65);
+      line([[38,h-48],[w-38,h-48]],border,0.65);
+      rect(w-48,h-43,10,3,accent);
+      break;
+    }
+    case "crimson": {
+      // Oxblood lacquer and a narrow diagonal satin accent.
+      poly([[0,0],[110,0],[0,110]],"#84283D",0.45);
+      poly([[0,0],[66,0],[0,66]],accent,0.55);
+      poly([[w,h],[w-110,h],[w,h-110]],"#84283D",0.45);
+      poly([[w,h],[w-66,h],[w,h-66]],accent,0.55);
+      frame(28,border,0.7); corners(28,30,accent,1.1);
+      line([[47,39],[w-47,39]],border,0.6);
+      line([[47,h-39],[w-47,h-39]],border,0.6);
+      rect(36,120,2,h-240,accent,0.68);
+      break;
+    }
+    case "onyx3d": {
+      // Sculpted gold orbits and polished onyx, without any text decoration.
+      const gold = (x1,y1,x2,y2) => doc.linearGradient(x1,y1,x2,y2)
+        .stop(0,"#60401D").stop(0.18,"#BF9051").stop(0.37,"#F8E3AC")
+        .stop(0.52,"#A67637").stop(0.73,"#E3BC78").stop(1,"#62411F");
+      const base = doc.radialGradient(w*0.25,h*0.14,0,w*0.5,h*0.5,h*0.85)
+        .stop(0,"#30333B").stop(0.43,"#15171C").stop(1,"#07080B");
+      rect(0,0,w,h,base);
+      frame(17,"#4E3B24",0.65); frame(23,"#B18A51",0.7,0.8); frame(28,"#423423",0.45);
+      poly([[0,0],[w,0],[w,15],[0,88]],"#AA8050",0.10);
+      poly([[0,h],[w,h],[w,h-88],[0,h-15]],"#AA8050",0.10);
+      // The dark reading surface is separated from the sculptural bands.
+      rect(50,101,w-100,h-202,"#0D0F13");
+      line([[70,97],[w-70,97]],border,0.55,0.85);
+      line([[70,h-97],[w-70,h-97]],border,0.55,0.85);
+      rect(38,110,1,h-220,"#8E6C3D",0.65);
+      rect(w-39,110,1,h-220,"#8E6C3D",0.65);
+      // Projected ellipse halves: each point is in page coordinates, avoiding
+      // gradient transforms and preserving the highlights on all PDF viewers.
+      const orbit = (cx,cy,rx,ry,angle,front,offset=0) => {
+        const c=Math.cos(angle), s=Math.sin(angle), k=0.5522847498;
+        const pt=(x,y)=>[cx+x*c-y*s,cy+x*s+y*c+offset];
+        const side=front?1:-1;
+        doc.moveTo(...pt(-rx,0))
+          .bezierCurveTo(...pt(-rx,side*k*ry),...pt(-k*rx,side*ry),...pt(0,side*ry))
+          .bezierCurveTo(...pt(k*rx,side*ry),...pt(rx,side*k*ry),...pt(rx,0));
+      };
+      const ring = (cx,cy,r,angle,front) => {
+        const rx=r*1.95, ry=r*0.62, thick=r*0.32;
+        for(let i=4;i>=1;i--) {
+          doc.save().lineWidth(thick).lineCap("round");
+          orbit(cx,cy,rx,ry,angle,front,i);
+          doc.stroke("#5C3D20").restore();
+        }
+        doc.save().lineWidth(thick).lineCap("round");
+        orbit(cx,cy,rx,ry,angle,front);
+        doc.stroke(gold(cx-rx,cy-ry,cx+rx,cy+ry)).restore();
+        doc.save().lineWidth(0.65).strokeOpacity(0.7).lineCap("round");
+        orbit(cx,cy-1.4,rx,ry,angle,front);
+        doc.stroke("#F8E4B5").restore();
+      };
+      const sculpture = (cx,cy,r,angle) => {
+        for(let i=9;i>=1;i--) {
+          doc.save().fillOpacity(0.035).ellipse(cx+4,cy+r+10,r*2.15+i,r*0.16+i*0.55).fill("#000000").restore();
+        }
+        ring(cx,cy,r,angle,false);
+        const ball=doc.radialGradient(cx-r*0.32,cy-r*0.37,0,cx,cy,r)
+          .stop(0,"#FFF6D7").stop(0.21,"#F0CD8C").stop(0.48,"#C0924F")
+          .stop(0.77,"#7A5126").stop(1,"#302013");
+        doc.circle(cx,cy,r).fill(ball);
+        doc.save().fillOpacity(0.24).ellipse(cx-r*0.29,cy-r*0.43,r*0.23,r*0.09).fill("#FFFFFF").restore();
+        doc.save().strokeOpacity(0.48).lineWidth(0.6).circle(cx,cy,r).stroke("#D0A66A").restore();
+        ring(cx,cy,r,angle,true);
+      };
+      const group = (cx,cy,dir) => {
+        // Three layered pieces create depth rather than a flat corner icon.
+        sculpture(cx-dir*55,cy+3,14,dir*0.34);
+        sculpture(cx+dir*57,cy+1,11,-dir*0.40);
+        sculpture(cx,cy-2,24,-dir*0.27);
+        diamond(cx+dir*84,cy-18,4,gold(cx+dir*84-4,cy-22,cx+dir*84+4,cy-14));
+      };
+      group(w-147,52,1);
+      group(147,h-55,-1);
+      rect(48,35,w*0.36,2.5,gold(48,35,48+w*0.36,38));
+      rect(w-48-w*0.36,h-38,w*0.36,2.5,gold(w-48-w*0.36,h-38,w-48,h-35));
+      break;
+    }
+    case "editorial": {
+      // Ivory stock, warm bronze rules, fine bookbinding details.
+      rect(0,0,w,h,bg); rect(0,0,28,h,shade);
+      line([[29,0],[29,h]],border,0.75);
+      frame(37,border,0.5);
+      line([[47,45],[w-47,45]],accent,0.8);
+      line([[47,49],[w-47,49]],border,0.5);
+      line([[47,h-45],[w-47,h-45]],accent,0.8);
+      line([[47,h-49],[w-47,h-49]],border,0.5);
+      for (const y of [45,h-45]) diamond(w/2,y,3.2,accent);
+      break;
+    }
+  }
+  doc.restore();
+}
+
 // CREATE PDF: render in memory, no shared temp files.
 function renderPdf(items, theme) {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ autoFirstPage: false, size: "A4", margins: { top: 88, bottom: 66, left: 48, right: 48 }, info: { Title: "X-BOT-MD PDF Studio" } });
+    const margin = theme?.margin || 48;
+    const margins = theme ? { top: theme.top ?? 72, bottom: theme.bottom ?? 72, left: margin, right: margin } : { top: 88, bottom: 66, left: 48, right: 48 };
+    const doc = new PDFDocument({ autoFirstPage: false, size: "A4", margins, info: { Title: "Document" } });
     const chunks = [];
     let number = 0;
-    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("data", chunk => chunks.push(chunk));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
     doc.on("pageAdded", () => {
-      number++;
-      if (number > MAX_PAGES) throw new Error(`Maximum ${MAX_PAGES} output pages.`);
-      const { width: w, height: h } = doc.page;
-      if (theme) {
-        doc.save();
-        doc.rect(0, 0, w, h).fill(theme.bg);
-        doc.lineWidth(0.7).rect(22, 22, w - 44, h - 44).stroke(theme.border);
-        doc.rect(48, 49, 26, 3).fill(theme.accent);
-        doc.font("Helvetica-Bold").fontSize(10).fillColor(theme.accent).text("X-BOT-MD / PDF STUDIO", 82, 45, { lineBreak: false });
-        doc.moveTo(48, 67).lineTo(w - 48, 67).stroke(theme.border);
-        doc.moveTo(48, h - 53).lineTo(w - 48, h - 53).stroke(theme.border);
-        doc.font("Helvetica").fontSize(8).fillColor(theme.secondary).text(theme.name, 48, h - 44, { lineBreak: false });
-        doc.text(String(number).padStart(2, "0"), w - 66, h - 44, { lineBreak: false });
-        doc.restore();
-      }
-      doc.font("Helvetica").fontSize(14).fillColor(theme?.text || "#171717");
-      doc.x = 48; doc.y = 88;
+      if (++number > MAX_PAGES) throw new Error(`Maximum ${MAX_PAGES} output pages.`);
+      if (theme) paintTheme(doc, theme);
+      doc.font(theme?.font || "Helvetica").fontSize(theme?.fontSize || 14).fillColor(theme?.text || "#171717");
+      doc.x = margins.left;
+      doc.y = margins.top;
     });
     try {
       for (const item of items) {
         doc.addPage();
         const { width, height } = doc.page;
+        const bodyWidth = width - margins.left - margins.right;
+        const bodyHeight = height - margins.top - margins.bottom;
         if (item.type === "image") {
-          doc.image(item.content, 48, 88, { fit: [width - 96, height - 154], align: "center", valign: "center" });
+          doc.image(item.content, margins.left, margins.top, { fit: [bodyWidth, bodyHeight], align: "center", valign: "center" });
         } else {
-          doc.text(item.content, { width: width - 96, lineGap: 5 });
+          doc.text(item.content, { width: bodyWidth, lineGap: theme?.lineGap || 5 });
         }
       }
       doc.end();
     } catch (err) { doc.destroy(); reject(err); }
   });
 }
+
 async function exportCreation({ m, client }, s, theme, name = "xbotmd.pdf") {
   await react(m, "⏳");
   const bytes = await renderPdf(s.items, theme);
